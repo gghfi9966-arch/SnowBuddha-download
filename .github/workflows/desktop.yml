@@ -1,0 +1,63 @@
+name: Build Snow desktop
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile desktop application
+        shell: pwsh
+        run: |
+          $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          New-Item -ItemType Directory -Force out | Out-Null
+          & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:out\Snow-Windows.exe "/reference:$fx\WPF\PresentationFramework.dll" "/reference:$fx\WPF\PresentationCore.dll" "/reference:$fx\WPF\WindowsBase.dll" "/reference:$fx\System.Xaml.dll" "/reference:$fx\System.Windows.Forms.dll" "/reference:$fx\System.Drawing.dll" desktop\windows\Snow.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snow-windows
+          path: out/Snow-Windows.exe
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile universal application
+        run: |
+          set -eux
+          mkdir -p 'out/Снег.app/Contents/MacOS'
+          cp desktop/mac/Info.plist 'out/Снег.app/Contents/Info.plist'
+          swiftc -swift-version 5 -O -target arm64-apple-macos12.0 desktop/mac/Snow.swift -o out/snow-arm64
+          swiftc -swift-version 5 -O -target x86_64-apple-macos12.0 desktop/mac/Snow.swift -o out/snow-x86
+          lipo -create out/snow-arm64 out/snow-x86 -output 'out/Снег.app/Contents/MacOS/Snow'
+          codesign --force --sign - 'out/Снег.app'
+          codesign --verify --deep --strict 'out/Снег.app'
+          ditto -c -k --sequesterRsrc --keepParent 'out/Снег.app' out/Snow-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snow-mac
+          path: out/Snow-Mac.zip
+  publish:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish desktop downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view desktop-v1 >/dev/null 2>&1; then
+            gh release upload desktop-v1 release/Snow-Windows.exe release/Snow-Mac.zip --clobber
+          else
+            gh release create desktop-v1 release/Snow-Windows.exe release/Snow-Mac.zip --title "Снег — Windows и macOS" --notes "Первый выпуск для рабочего стола. Windows x64; macOS 12+ Universal (Intel и Apple Silicon)."
+          fi
