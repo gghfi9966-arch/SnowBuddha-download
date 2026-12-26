@@ -1,0 +1,18 @@
+{
+  "name": "Снег",
+  "short_name": "Снег",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#142738",
+  "theme_color": "#142738",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
