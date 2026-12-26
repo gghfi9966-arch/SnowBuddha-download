@@ -1,0 +1,31 @@
+name: Build Mac independently
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mac.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile universal application
+        run: |
+          set -eux
+          mkdir -p 'out/Снег.app/Contents/MacOS'
+          cp desktop/mac/Info.plist 'out/Снег.app/Contents/Info.plist'
+          swiftc -swift-version 5 -O -target arm64-apple-macos12.0 desktop/mac/Snow.swift -o out/snow-arm64
+          swiftc -swift-version 5 -O -target x86_64-apple-macos12.0 desktop/mac/Snow.swift -o out/snow-x86
+          lipo -create out/snow-arm64 out/snow-x86 -output 'out/Снег.app/Contents/MacOS/Snow'
+          codesign --force --sign - 'out/Снег.app'
+          codesign --verify --deep --strict 'out/Снег.app'
+          ditto -c -k --sequesterRsrc --keepParent 'out/Снег.app' out/Snow-Mac.zip
+      - name: Publish Mac download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload desktop-v1 out/Snow-Mac.zip --clobber
+          gh release edit desktop-v1 --notes "Windows 10/11 x64 и macOS 12+ Universal (Intel и Apple Silicon)."
