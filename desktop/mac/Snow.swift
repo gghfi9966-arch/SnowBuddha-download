@@ -48,7 +48,7 @@ final class SnowView: NSView {
         NSGradient(starting: NSColor(white: 1,alpha: 0.96),ending: NSColor(red:0.72,green:0.84,blue:0.94,alpha:0.85))?.draw(in:p,angle:90)
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.setFill(); NSRectFillUsingOperation(dirtyRect, .copy)
+        NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         let w = bounds.width, h = bounds.height
         if prefs.snow {
             for f in flakes {

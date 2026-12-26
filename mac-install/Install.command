@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 printf '\033]0;Установка Снег\007'
-echo "❄  Установка приложения «Снег»"
+echo "❄  Установка приложения «Снег» 1.1"
 echo "Приложение собирается непосредственно на твоём Mac."
 echo
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -19,7 +19,7 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc 
   echo "Для сборки нужны бесплатные инструменты разработчика Apple."
   echo "Сейчас macOS может предложить установить их."
   /usr/bin/xcode-select --install || true
-  echo "После окончания установки снова открой «Установить Снег.command»."
+  echo "После окончания установки снова открой «Установить Снег 1.1.command»."
   read -r -p "Нажми Enter, чтобы закрыть окно. " _
   exit 0
 fi
@@ -84,7 +84,7 @@ final class SnowView: NSView {
         NSGradient(starting: NSColor(white: 1,alpha: 0.96),ending: NSColor(red:0.72,green:0.84,blue:0.94,alpha:0.85))?.draw(in:p,angle:90)
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.setFill(); NSRectFillUsingOperation(dirtyRect, .copy)
+        NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         let w = bounds.width, h = bounds.height
         if prefs.snow {
             for f in flakes {
