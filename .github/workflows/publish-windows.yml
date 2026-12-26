@@ -1,0 +1,25 @@
+name: Publish first Windows build
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish completed Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51911108753 --name snow-windows --dir release
+          if gh release view desktop-v1 >/dev/null 2>&1; then
+            gh release upload desktop-v1 release/Snow-Windows.exe --clobber
+          else
+            gh release create desktop-v1 release/Snow-Windows.exe --title "Снег — Windows и macOS" --notes "Windows x64. Версия macOS будет добавлена после сборки."
+          fi
