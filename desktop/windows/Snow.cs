@@ -64,7 +64,7 @@ namespace Snow {
  class Flake { public double x,y,r,v,phase; }
  class Overlay:FrameworkElement {
   public bool SnowOn=true,LightsOn=true,IconSnow=true,AllWindows=false;public double Brightness=.85;
-  public bool desktop=true;public List<Rect> Icons=new List<Rect>(); Random rng=new Random();List<Flake> flakes=new List<Flake>();
+  public PetWorld Pets; public bool desktop=true;public List<Rect> Icons=new List<Rect>(); Random rng=new Random();List<Flake> flakes=new List<Flake>();
   double[] bank=new double[160];double age=0,t=0;bool initialized;
   static readonly Color[] Colorset={Color.FromRgb(255,87,104),Color.FromRgb(255,218,124),Color.FromRgb(87,231,173),Color.FromRgb(116,180,255)};
   double Rand(){return rng.NextDouble();}
@@ -83,6 +83,8 @@ namespace Snow {
    }
    InvalidateVisual();
   }
+  public double BankHeight(double x){return HeightAt(Math.Max(0,Math.Min(159,(int)(x/Math.Max(1,ActualWidth)*159))));}
+  public void PetDeposit(double x){int i=Math.Max(0,Math.Min(159,(int)(x/Math.Max(1,ActualWidth)*159)));bank[i]=Math.Min(12,bank[i]+3);}
   double HeightAt(int i){double x=i/159.0;return age*(7+8*Math.Sin(x*12.7+1)*Math.Sin(x*12.7+1)+9*Math.Sin(x*24+.8)*Math.Sin(x*24+.8))+bank[i];}
   static SolidColorBrush Brush(Color c){return new SolidColorBrush(c);}
   void Cap(DrawingContext dc,double x,double y,double w,double h){
@@ -97,6 +99,7 @@ namespace Snow {
     dc.DrawGeometry(new LinearGradientBrush(Color.FromArgb(228,248,252,255),Color.FromArgb(207,163,195,220),90),null,g);
     if(IconSnow&&desktop)foreach(var r in Icons)if(r.Right>0&&r.Left<w&&r.Top>0&&r.Top<h)Cap(dc,r.X+r.Width*.11,r.Y+1,r.Width*.78,Math.Min(7,r.Width*.15)*age);
    }
+   if(Pets!=null)Pets.Draw(dc);
    if(LightsOn){var wire=new StreamGeometry();using(var p=wire.Open()){p.BeginFigure(new Point(0,10),false,false);for(int i=1;i<=Math.Ceiling(w/130);i++)p.QuadraticBezierTo(new Point(i*130-65,34),new Point(i*130,10),true,false);}dc.DrawGeometry(null,new Pen(Brush(Color.FromArgb(150,45,75,60)),1),wire);
     for(int i=0;i<w/30;i++){double x=i*30+12,u=(x%130)/130;double y=10+48*u*(1-u);Color c=Colorset[i%4];double b=Brightness;
      if(b>.01){var glow=new RadialGradientBrush(Color.FromArgb((byte)(150*b),c.R,c.G,c.B),Color.FromArgb(0,c.R,c.G,c.B));dc.DrawEllipse(glow,null,new Point(x,y+4),6+12*b,6+12*b);}
@@ -106,22 +109,100 @@ namespace Snow {
    }
   }
  }
+ 
+ class PetWorld {
+  class Creature {public int id,state,dir=1;public double x,y,tx,ty,fx,fy,progress,duration,t,wait=.6,happy,vy;public bool drag,carry;public PetWindow window;public House house;}
+  class House {public double x;public int blocks;}
+  readonly Overlay overlay;readonly Window host;readonly Random rng=new Random();readonly List<Creature> pets=new List<Creature>();readonly List<House> houses=new List<House>();
+  public bool Enabled=true;double w,h;
+  public PetWorld(Overlay overlay,Window host){this.overlay=overlay;this.host=host;}
+  static double Clamp(double x,double a,double b){return Math.Max(a,Math.Min(b,x));}
+  double R(double a,double b){return a+rng.NextDouble()*(b-a);}
+  double Floor(double x){return h-(overlay.SnowOn?overlay.BankHeight(x):0)-2;}
+  public void Close(){foreach(var p in pets)p.window.Close();}
+  public void Tick(){
+   bool show=Enabled&&overlay.desktop;w=overlay.ActualWidth;h=overlay.ActualHeight;
+   if(!show||w<100||h<100){foreach(var p in pets)if(p.window.IsVisible)p.window.Hide();return;}
+   if(houses.Count==0){houses.Add(new House{x=w*.15});houses.Add(new House{x=w*.84});}
+   while(pets.Count<3){int i=pets.Count;double x=w*(.16+i*.23);var p=new Creature{id=i,x=x,y=Floor(x),wait=.8+i*.8};p.window=new PetWindow(p,this);pets.Add(p);}
+   foreach(var p in pets){if(!p.window.IsVisible)p.window.Show();p.x=Clamp(p.x,24,w-24);p.y=Clamp(p.y,49,Floor(p.x));p.t+=.033;p.happy=Math.Max(0,p.happy-.033);if(!p.drag)Move(p);Position(p);p.window.art.InvalidateVisual();}
+  }
+  void Position(Creature p){p.window.Left=host.Left+p.x-24;p.window.Top=host.Top+p.y-50;}
+  void Choose(Creature p){
+   bool ground=p.y>=Floor(p.x)-18;int q=rng.Next(6);
+   if(ground&&overlay.SnowOn&&q<=2){House best=houses[0];foreach(var a in houses)if(Math.Abs(a.x-p.x)<Math.Abs(best.x-p.x))best=a;p.house=best;p.tx=Clamp(best.x+(p.id%2==0?25:-25),25,w-25);p.carry=true;p.state=4;return;}
+   if(ground&&q==3){p.tx=p.x<w/2?25:w-25;p.state=2;return;}
+   if(p.y<70){p.tx=p.x<w/2?w-25:25;p.state=5;return;}
+   if(!ground&&q==0){p.state=7;p.vy=0;return;}
+   p.fx=p.x;p.fy=p.y;var candidates=new List<Rect>();foreach(var r in overlay.Icons)if(r.Top>=45&&r.Top<h-35&&r.Left>=0&&r.Right<=w)candidates.Add(r);
+   if(candidates.Count>0){var r=candidates[rng.Next(candidates.Count)];p.tx=Clamp(r.Left+r.Width/2,24,w-24);p.ty=Clamp(r.Top-2,49,Floor(p.tx));}else{p.tx=R(25,w-25);p.ty=ground?Floor(p.tx):Clamp(p.y+R(-100,100),49,Floor(p.tx));}
+   p.progress=0;p.duration=Clamp(Math.Sqrt((p.tx-p.x)*(p.tx-p.x)+(p.ty-p.y)*(p.ty-p.y))/180,.6,3);p.state=6;
+  }
+  void Move(Creature p){
+   const double dt=.033;
+   if(p.state==0){p.wait-=dt;if(p.wait<=0)Choose(p);return;}
+   if(p.state==3){p.y=Math.Max(49,p.y-55*dt);if(p.y<=49){p.state=5;p.tx=p.x<w/2?w-25:25;p.happy=1.5;}return;}
+   if(p.state==6){p.progress=Math.Min(1,p.progress+dt/p.duration);double u=p.progress,v=u*u*(3-2*u);p.x=p.fx+(p.tx-p.fx)*v;p.y=Clamp(p.fy+(p.ty-p.fy)*v-Math.Sin(u*Math.PI)*18,49,Floor(p.x));p.dir=p.tx>=p.fx?1:-1;if(u>=1){p.state=0;p.wait=R(.5,1.3);}return;}
+   if(p.state==7){p.vy+=280*dt;p.y+=p.vy*dt;if(p.y>=Floor(p.x)){p.y=Floor(p.x);p.state=0;p.wait=.8;p.happy=1.5;}return;}
+   double dx=p.tx-p.x;p.dir=dx>=0?1:-1;p.x+=Math.Sign(dx)*Math.Min(Math.Abs(dx),48*dt);p.y=p.state==5?49:Floor(p.x);
+   if(Math.Abs(p.tx-p.x)<1){if(p.state==2){p.state=3;return;}if(p.state==4&&p.house!=null){if(p.house.blocks<8){p.house.blocks++;overlay.PetDeposit(p.x);}p.carry=false;p.happy=1.7;}p.state=0;p.wait=R(.5,1.3);}
+  }
+  public void Draw(DrawingContext dc){if(!Enabled||!overlay.desktop||!overlay.SnowOn)return;foreach(var a in houses){if(a.blocks<1)continue;double r=8+a.blocks*2.35,ht=r*(.44+a.blocks*.055),y=Floor(a.x)+3,x=a.x;var geo=new StreamGeometry();using(var c=geo.Open()){c.BeginFigure(new Point(x-r,y),true,true);c.BezierTo(new Point(x-r,y-ht*.65),new Point(x-r*.55,y-ht),new Point(x,y-ht),true,false);c.BezierTo(new Point(x+r*.62,y-ht),new Point(x+r,y-ht*.53),new Point(x+r,y),true,false);}
+   dc.DrawGeometry(new LinearGradientBrush(Color.FromRgb(251,253,255),Color.FromRgb(153,187,214),90),null,geo);
+   dc.PushClip(geo);var pen=new Pen(new SolidColorBrush(Color.FromRgb(172,200,223)),.8);int n=a.blocks/2+1;for(int i=1;i<n;i++){double yy=y-ht*i/n;dc.DrawLine(pen,new Point(x-r,yy),new Point(x+r,yy));for(int j=-3;j<=3;j++){double xx=x+(j+(i%2)*.5)*r*.37;dc.DrawLine(pen,new Point(xx,yy),new Point(xx,yy+ht/n));}}dc.Pop();
+   if(a.blocks>=5)dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(68,103,130)),null,new Rect(x-r*.31,y-ht*.67,r*.62,ht*.67),r*.3,r*.3);
+   if(a.blocks>=8)dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(255,209,129)),null,new Point(x+r*.52,y-ht*.45),2.5,2.5);
+  }}
+  class PetWindow:Window {
+   public PetArt art;Point offset;
+   public PetWindow(Creature p,PetWorld m){
+    Width=48;Height=54;WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;ShowActivated=false;ShowInTaskbar=false;Topmost=true;ResizeMode=ResizeMode.NoResize;
+    art=new PetArt(p);Content=art;
+    SourceInitialized+=(s,e)=>{var handle=new WindowInteropHelper(this).Handle;Native.SetWindowLong(handle,-20,Native.GetWindowLong(handle,-20)|0x08000000|0x80);};
+    art.MouseLeftButtonDown+=(s,e)=>{p.drag=true;p.carry=false;offset=e.GetPosition(art);art.CaptureMouse();e.Handled=true;};
+    art.MouseMove+=(s,e)=>{if(!p.drag)return;var pos=e.GetPosition(art);p.x=Clamp(p.x+pos.X-offset.X,24,m.w-24);p.y=Clamp(p.y+pos.Y-offset.Y,49,m.Floor(p.x));m.Position(p);art.InvalidateVisual();};
+    art.MouseLeftButtonUp+=(s,e)=>{p.drag=false;art.ReleaseMouseCapture();p.happy=1.8;p.vy=0;p.wait=.7;p.state=p.y<m.Floor(p.x)-20?7:0;m.overlay.PetDeposit(p.x);e.Handled=true;};
+    art.LostMouseCapture+=(s,e)=>{if(p.drag){p.drag=false;p.state=7;p.vy=0;}};
+   }
+  }
+  class PetArt:FrameworkElement {
+   Creature p;static readonly Color[] coats={Color.FromRgb(248,251,255),Color.FromRgb(213,239,254),Color.FromRgb(255,237,221)},scarves={Color.FromRgb(216,87,112),Color.FromRgb(227,170,66),Color.FromRgb(80,169,146)};
+   static readonly Brush ink=new SolidColorBrush(Color.FromRgb(45,60,78)),pink=new SolidColorBrush(Color.FromRgb(255,169,181)),foot=new SolidColorBrush(Color.FromRgb(188,214,231));
+   public PetArt(Creature p){this.p=p;Cursor=System.Windows.Input.Cursors.Hand;}
+   void Oval(DrawingContext dc,Brush b,double x,double y,double rx,double ry){dc.DrawEllipse(b,null,new Point(x,y),rx,ry);}
+   protected override void OnRender(DrawingContext dc){
+    dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,ActualWidth,ActualHeight));double wiggle=(p.state==2||p.state==3||p.state==4||p.state==5)?Math.Sin(p.t*12)*1.5:0;
+    dc.PushTransform(new TranslateTransform(24,50+wiggle));if(p.state==3)dc.PushTransform(new RotateTransform(p.x<80?-14:14));var coat=new SolidColorBrush(coats[p.id]);var scarf=new SolidColorBrush(scarves[p.id]);double step=(p.state==2||p.state==4||p.state==5)?Math.Sin(p.t*13)*2:0;
+    Oval(dc,new SolidColorBrush(Color.FromArgb(60,40,65,84)),0,1,13,2.5);Oval(dc,foot,-6,-3+step,5.5,3.8);Oval(dc,foot,6,-3-step,5.5,3.8);
+    double arm=p.drag||p.state==3?-6:Math.Sin(p.t*6);Oval(dc,coat,-12,-16+arm,4.6,6.5);Oval(dc,coat,12,-16-arm,4.6,6.5);
+    if(p.id==0){Oval(dc,coat,-7,-36,3.8,8);Oval(dc,coat,7,-36,3.8,8);Oval(dc,pink,-7,-36,1.8,5);Oval(dc,pink,7,-36,1.8,5);}else{Oval(dc,coat,-9,-33,5,7);Oval(dc,coat,9,-33,5,7);}
+    Oval(dc,new LinearGradientBrush(coats[p.id],Color.FromRgb(180,205,225),90),0,-17,13.7,16);Oval(dc,coat,0,-21,12.4,11.8);
+    dc.DrawRoundedRectangle(scarf,null,new Rect(-12,-13,24,4.5),2,2);dc.DrawRoundedRectangle(scarf,null,new Rect(p.dir>0?7:-12,-11,5,9),2,2);
+    foreach(double x in new[]{-6.0,6.0}){if(p.happy>0||p.t%4.6<.11)dc.DrawLine(new Pen(ink,1.6),new Point(x-2,-24),new Point(x+2,-24));else{Oval(dc,ink,x,-24,2.5,3.3);Oval(dc,Brushes.White,x-.6,-25,.8,.9);}}
+    Oval(dc,pink,-9,-19.5,2.5,1.7);Oval(dc,pink,9,-19.5,2.5,1.7);if(p.drag)Oval(dc,ink,0,-18,2,2.8);else{var g=new StreamGeometry();using(var c=g.Open()){c.BeginFigure(new Point(-3,-19),false,false);c.QuadraticBezierTo(new Point(0,-15),new Point(3,-19),true,false);}dc.DrawGeometry(null,new Pen(ink,1.2),g);}
+    if(p.carry){Oval(dc,foot,9,-7,7,7);Oval(dc,Brushes.White,8,-8,6,6);}
+    if(p.happy>.6){var g=new StreamGeometry();using(var c=g.Open()){c.BeginFigure(new Point(0,-37),true,true);c.BezierTo(new Point(-10,-42),new Point(-5,-49),new Point(0,-43),true,false);c.BezierTo(new Point(5,-49),new Point(10,-42),new Point(0,-37),true,false);}dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(255,121,144)),null,g);}
+    if(p.state==3)dc.Pop();dc.Pop();
+   }
+  }
+ }
+
  class Program {
   [STAThread] static void Main(){
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    var view=new Overlay();var win=new Window{WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,ShowInTaskbar=false,ShowActivated=false,Topmost=true,ResizeMode=ResizeMode.NoResize,Left=SystemParameters.VirtualScreenLeft,Top=SystemParameters.VirtualScreenTop,Width=SystemParameters.VirtualScreenWidth,Height=SystemParameters.VirtualScreenHeight,Content=view};
-   win.SourceInitialized+=(s,e)=>{var handle=new WindowInteropHelper(win).Handle;Native.SetWindowLong(handle,-20,Native.GetWindowLong(handle,-20)|0x20|0x08000000|0x80);};win.Show();
+   win.SourceInitialized+=(s,e)=>{var handle=new WindowInteropHelper(win).Handle;Native.SetWindowLong(handle,-20,Native.GetWindowLong(handle,-20)|0x20|0x08000000|0x80);};win.Show();view.Pets=new PetWorld(view,win);
    var tray=new Forms.NotifyIcon{Icon=Drawing.SystemIcons.Information,Text="Снег",Visible=true};
    var menu=new Forms.ContextMenuStrip();
    Action<string,bool,Action<bool>> toggle=(name,on,set)=>{var i=new Forms.ToolStripMenuItem(name){Checked=on,CheckOnClick=true};i.CheckedChanged+=(s,e)=>set(i.Checked);menu.Items.Add(i);};
-   toggle("Снег и сугробы",true,v=>view.SnowOn=v);toggle("Снег на значках",true,v=>view.IconSnow=v);toggle("Свечение гирлянды",true,v=>view.Brightness=v ? .85 : 0);
+   toggle("Снег и сугробы",true,v=>view.SnowOn=v);toggle("Снег на значках",true,v=>view.IconSnow=v);toggle("Милые снежные чудики",true,v=>view.Pets.Enabled=v);toggle("Свечение гирлянды",true,v=>view.Brightness=v ? .85 : 0);
    toggle("Показывать гирлянду",true,v=>view.LightsOn=v);toggle("Поверх других приложений",false,v=>view.AllWindows=v);
    var settings=new Forms.ToolStripMenuItem("Яркость гирлянды…");settings.Click+=(s,e)=>{
     var panel=new StackPanel{Margin=new Thickness(22)};panel.Children.Add(new TextBlock{Text="Яркость гирлянды",FontSize=17,Margin=new Thickness(0,0,0,15)});
     var slider=new Slider{Minimum=0,Maximum=100,Value=view.Brightness*100,TickFrequency=1};slider.ValueChanged+=(a,b)=>view.Brightness=slider.Value/100;panel.Children.Add(slider);
     var w=new Window{Title="Снег — настройки",Width=330,Height=145,Content=panel,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen};w.Show();
-   };menu.Items.Add(settings);menu.Items.Add("Выход",null,(s,e)=>{tray.Visible=false;tray.Dispose();app.Shutdown();});tray.ContextMenuStrip=menu;
-   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(33)};int frame=0;timer.Tick+=(s,e)=>{view.desktop=Native.DesktopActive();if(frame++%90==0&&view.desktop&&view.IconSnow){var source=PresentationSource.FromVisual(win);if(source!=null)view.Icons=Native.Icons(source.CompositionTarget.TransformFromDevice,win.Left,win.Top);}view.Tick();};timer.Start();app.Run();
+   };menu.Items.Add(settings);menu.Items.Add("Выход",null,(s,e)=>{view.Pets.Close();tray.Visible=false;tray.Dispose();app.Shutdown();});tray.ContextMenuStrip=menu;
+   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(33)};int frame=0;timer.Tick+=(s,e)=>{view.desktop=Native.DesktopActive();if(frame++%90==0&&view.desktop&&(view.IconSnow||view.Pets.Enabled)){var source=PresentationSource.FromVisual(win);if(source!=null)view.Icons=Native.Icons(source.CompositionTarget.TransformFromDevice,win.Left,win.Top);}view.Tick();view.Pets.Tick();};timer.Start();app.Run();
   }
  }
 }

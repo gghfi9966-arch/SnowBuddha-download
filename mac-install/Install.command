@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 printf '\033]0;Установка Снег\007'
-echo "❄  Установка приложения «Снег» 1.1"
+echo "❄  Установка приложения «Снег» 2.0"
 echo "Приложение собирается непосредственно на твоём Mac."
 echo
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -19,7 +19,7 @@ if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun --find swiftc 
   echo "Для сборки нужны бесплатные инструменты разработчика Apple."
   echo "Сейчас macOS может предложить установить их."
   /usr/bin/xcode-select --install || true
-  echo "После окончания установки снова открой «Установить Снег 1.1.command»."
+  echo "После окончания установки снова открой «Установить Снег 2.0.command»."
   read -r -p "Нажми Enter, чтобы закрыть окно. " _
   exit 0
 fi
@@ -38,9 +38,10 @@ import AppKit
 import CoreGraphics
 
 struct Flake { var x: CGFloat; var y: CGFloat; var r: CGFloat; var v: CGFloat; var phase: CGFloat }
-final class Preferences { var snow = true; var lights = true; var iconSnow = true; var all = false; var brightness: CGFloat = 0.85; var glow = true }
+final class Preferences { var snow = true; var lights = true; var iconSnow = true; var all = false; var brightness: CGFloat = 0.85; var glow = true; var pets = true }
 final class SnowView: NSView {
     let prefs: Preferences
+    var petWorld:MacPets?
     var flakes: [Flake] = []
     var icons: [CGPoint] = []
     var bank = Array(repeating: CGFloat(0), count: 160)
@@ -74,6 +75,7 @@ final class SnowView: NSView {
                 flakes[i] = f
             }
         }
+        petWorld?.tick()
         needsDisplay = true
     }
     func cap(_ x: CGFloat,_ y: CGFloat,_ w: CGFloat,_ h: CGFloat) {
@@ -99,6 +101,7 @@ final class SnowView: NSView {
                 for pt in icons where bounds.contains(pt) { cap(pt.x-19,pt.y-20,38,7*age) }
             }
         }
+        petWorld?.drawHouses()
         if prefs.lights {
             let path=NSBezierPath();path.move(to:NSPoint(x:0,y:10))
             for i in 1...max(1,Int(ceil(w/130))) {
@@ -119,6 +122,126 @@ final class SnowView: NSView {
         }
     }
 }
+
+final class MacPets {
+    final class Pet {
+        var i:Int; var x:CGFloat; var y:CGFloat; var tx:CGFloat=0; var ty:CGFloat=0
+        var fx:CGFloat=0; var fy:CGFloat=0; var progress:CGFloat=0; var duration:CGFloat=1
+        var state=0; var dir:CGFloat=1; var time:CGFloat=0; var wait:CGFloat=0.7; var happy:CGFloat=0; var vy:CGFloat=0
+        var drag=false; var carry=false; var house:House?; var panel:NSPanel?; var art:PetArt?
+        init(_ i:Int,_ x:CGFloat,_ y:CGFloat){self.i=i;self.x=x;self.y=y}
+    }
+    final class House {var x:CGFloat;var blocks=0;init(_ x:CGFloat){self.x=x}}
+    weak var view:SnowView?
+    let screenFrame:NSRect
+    var pets:[Pet]=[];var houses:[House]=[]
+    init(view:SnowView,frame:NSRect){self.view=view;self.screenFrame=frame}
+    func clamp(_ x:CGFloat,_ a:CGFloat,_ b:CGFloat)->CGFloat{max(a,min(b,x))}
+    func floor(_ x:CGFloat)->CGFloat{
+        guard let v=view else{return 100}
+        let k=Int(clamp(x/max(1,v.bounds.width)*159,0,159))
+        return v.bounds.height-(v.prefs.snow ? v.heightAt(k):0)-2
+    }
+    func close(){for p in pets {p.panel?.orderOut(nil);p.panel?.close();p.panel=nil;p.art=nil};pets=[]}
+    func tick(){
+        guard let v=view else{return}
+        let w=v.bounds.width,h=v.bounds.height
+        guard v.prefs.pets,w>100,h>100 else{for p in pets{p.panel?.orderOut(nil)};return}
+        if houses.isEmpty {houses=[House(w*0.15),House(w*0.84)]}
+        while pets.count<3{
+            let i=pets.count,x=w*(0.16+CGFloat(i)*0.23)
+            let p=Pet(i,x,floor(x));p.wait=0.8+CGFloat(i)*0.8
+            let panel=NSPanel(contentRect:NSRect(x:screenFrame.minX+x-24,y:screenFrame.maxY-p.y-4,width:48,height:54),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.isReleasedWhenClosed=false
+            panel.hidesOnDeactivate=false;panel.becomesKeyOnlyIfNeeded=true;panel.ignoresMouseEvents=false
+            panel.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+2)
+            panel.collectionBehavior=[.canJoinAllSpaces,.stationary,.ignoresCycle]
+            let art=PetArt(frame:NSRect(x:0,y:0,width:48,height:54),pet:p,world:self)
+            panel.contentView=art;p.panel=panel;p.art=art;pets.append(p);panel.orderFrontRegardless()
+        }
+        for p in pets{
+            if p.panel?.isVisible==false{p.panel?.orderFrontRegardless()}
+            p.x=clamp(p.x,24,w-24);p.y=clamp(p.y,49,floor(p.x));p.time+=1/30;p.happy=max(0,p.happy-1/30)
+            if !p.drag {move(p,w)}
+            position(p);p.art?.needsDisplay=true
+        }
+    }
+    func position(_ p:Pet){p.panel?.setFrameOrigin(NSPoint(x:screenFrame.minX+p.x-24,y:screenFrame.maxY-p.y-4))}
+    func choose(_ p:Pet,_ w:CGFloat){
+        guard let v=view else{return};let ground=p.y>=floor(p.x)-18,q=Int.random(in:0..<6)
+        if ground && v.prefs.snow && q<=2{
+            if let a=houses.min(by:{abs($0.x-p.x)<abs($1.x-p.x)}){p.house=a;p.tx=clamp(a.x+(p.i%2==0 ? 25:-25),25,w-25);p.carry=true;p.state=4;return}
+        }
+        if ground && q==3 {p.tx=p.x<w/2 ? 25:w-25;p.state=2;return}
+        if p.y<70 {p.tx=p.x<w/2 ? w-25:25;p.state=5;return}
+        if !ground && q==0{p.state=7;p.vy=0;return}
+        p.fx=p.x;p.fy=p.y
+        let icons=v.icons.filter{$0.x>25 && $0.x<w-25 && $0.y>70 && $0.y<v.bounds.height-35}
+        if let icon=icons.randomElement(){p.tx=clamp(icon.x,24,w-24);p.ty=clamp(icon.y-23,49,floor(p.tx))}
+        else{p.tx=CGFloat.random(in:25...max(25,w-25));p.ty=ground ? floor(p.tx):clamp(p.y+CGFloat.random(in:-100...100),49,floor(p.tx))}
+        p.progress=0;p.duration=clamp(hypot(p.tx-p.x,p.ty-p.y)/180,0.6,3);p.state=6
+    }
+    func move(_ p:Pet,_ w:CGFloat){
+        let dt:CGFloat=1/30
+        if p.state==0{p.wait-=dt;if p.wait<=0{choose(p,w)};return}
+        if p.state==3{p.y=max(49,p.y-55*dt);if p.y<=49{p.state=5;p.tx=p.x<w/2 ? w-25:25;p.happy=1.5};return}
+        if p.state==6{p.progress=min(1,p.progress+dt/p.duration);let u=p.progress,v=u*u*(3-2*u);p.x=p.fx+(p.tx-p.fx)*v;p.y=clamp(p.fy+(p.ty-p.fy)*v-sin(u*CGFloat.pi)*18,49,floor(p.x));p.dir=p.tx>=p.fx ? 1:-1;if u>=1{p.state=0;p.wait=CGFloat.random(in:0.5...1.3)};return}
+        if p.state==7{p.vy+=280*dt;p.y+=p.vy*dt;if p.y>=floor(p.x){p.y=floor(p.x);p.state=0;p.wait=0.8;p.happy=1.5};return}
+        let dx=p.tx-p.x;p.dir=dx>=0 ? 1:-1;p.x+=p.dir*min(abs(dx),48*dt);p.y=p.state==5 ? 49:floor(p.x)
+        if abs(p.tx-p.x)<1{
+            if p.state==2{p.state=3;return}
+            if p.state==4,let house=p.house{if house.blocks<8{house.blocks+=1;deposit(p.x)};p.carry=false;p.happy=1.7}
+            p.state=0;p.wait=CGFloat.random(in:0.5...1.3)
+        }
+    }
+    func deposit(_ x:CGFloat){if let v=view {let k=Int(clamp(x/max(1,v.bounds.width)*159,0,159));v.bank[k]=min(12,v.bank[k]+3)}}
+    func drawHouses(){
+        guard let v=view,v.prefs.pets,v.prefs.snow else{return}
+        for a in houses where a.blocks>0{
+            let r:CGFloat=8+CGFloat(a.blocks)*2.35,ht:CGFloat=r*(0.44+CGFloat(a.blocks)*0.055),x=a.x,y=floor(x)+3
+            let path=NSBezierPath();path.move(to:NSPoint(x:x-r,y:y));path.curve(to:NSPoint(x:x,y:y-ht),controlPoint1:NSPoint(x:x-r,y:y-ht*0.65),controlPoint2:NSPoint(x:x-r*0.55,y:y-ht));path.curve(to:NSPoint(x:x+r,y:y),controlPoint1:NSPoint(x:x+r*0.62,y:y-ht),controlPoint2:NSPoint(x:x+r,y:y-ht*0.53));path.close()
+            NSGradient(starting:NSColor(white:0.99,alpha:1),ending:NSColor(red:0.6,green:0.73,blue:0.84,alpha:1))?.draw(in:path,angle:90)
+            NSGraphicsContext.saveGraphicsState();path.addClip();let lines=NSBezierPath(),n=a.blocks/2+1
+            if n>1 {for i in 1..<n{let yy=y-ht*CGFloat(i)/CGFloat(n);lines.move(to:NSPoint(x:x-r,y:yy));lines.line(to:NSPoint(x:x+r,y:yy));for j in -3...3{let xx=x+(CGFloat(j)+CGFloat(i%2)*0.5)*r*0.37;lines.move(to:NSPoint(x:xx,y:yy));lines.line(to:NSPoint(x:xx,y:yy+ht/CGFloat(n)))}}}
+            NSColor(red:0.67,green:0.78,blue:0.87,alpha:1).setStroke();lines.lineWidth=0.8;lines.stroke();NSGraphicsContext.restoreGraphicsState()
+            if a.blocks>=5 {NSColor(red:0.27,green:0.4,blue:0.52,alpha:1).setFill();NSBezierPath(roundedRect:NSRect(x:x-r*0.31,y:y-ht*0.67,width:r*0.62,height:ht*0.67),xRadius:r*0.3,yRadius:r*0.3).fill()}
+            if a.blocks>=8{NSColor(red:1,green:0.82,blue:0.51,alpha:1).setFill();NSBezierPath(ovalIn:NSRect(x:x+r*0.52-2.5,y:y-ht*0.45-2.5,width:5,height:5)).fill()}
+        }
+    }
+    final class PetArt:NSView {
+        weak var pet:Pet?;weak var world:MacPets?;var start=NSPoint.zero,origin=NSPoint.zero
+        override var isFlipped:Bool{true}
+        init(frame:NSRect,pet:Pet,world:MacPets){self.pet=pet;self.world=world;super.init(frame:frame)}
+        required init?(coder:NSCoder){fatalError()}
+        override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
+        override func mouseDown(with event:NSEvent){guard let p=pet else{return};p.drag=true;p.carry=false;start=NSEvent.mouseLocation;origin=NSPoint(x:p.x,y:p.y)}
+        override func mouseDragged(with event:NSEvent){guard let p=pet,let m=world,let v=m.view else{return};let now=NSEvent.mouseLocation;p.x=m.clamp(origin.x+now.x-start.x,24,v.bounds.width-24);p.y=m.clamp(origin.y-now.y+start.y,49,m.floor(p.x));m.position(p);needsDisplay=true}
+        override func mouseUp(with event:NSEvent){guard let p=pet,let m=world else{return};p.drag=false;p.happy=1.8;p.vy=0;p.wait=0.7;p.state=p.y<m.floor(p.x)-20 ? 7:0;m.deposit(p.x)}
+        func oval(_ x:CGFloat,_ y:CGFloat,_ rx:CGFloat,_ ry:CGFloat,_ color:NSColor){color.setFill();NSBezierPath(ovalIn:NSRect(x:x-rx,y:y-ry,width:rx*2,height:ry*2)).fill()}
+        func rgb(_ r:CGFloat,_ g:CGFloat,_ b:CGFloat)->NSColor{NSColor(red:r/255,green:g/255,blue:b/255,alpha:1)}
+        override func draw(_ dirtyRect:NSRect){
+            NSGraphicsContext.current?.cgContext.clear(dirtyRect)
+            guard let p=pet,let context=NSGraphicsContext.current?.cgContext else{return}
+            context.saveGState();let moving=[2,3,4,5].contains(p.state)
+            context.translateBy(x:24,y:50+(moving ? sin(p.time*12)*1.5:0))
+            if p.state==3{context.rotate(by:p.x<80 ? -0.23:0.23)}
+            let coat=[rgb(248,251,255),rgb(213,239,254),rgb(255,237,221)][p.i],scarf=[rgb(216,87,112),rgb(227,170,66),rgb(80,169,146)][p.i],foot=rgb(188,214,231),ink=rgb(45,60,78),pink=rgb(255,169,181)
+            oval(0,1,13,2.5,NSColor.black.withAlphaComponent(0.2));let step:CGFloat=moving ? sin(p.time*13)*2:0
+            oval(-6,-3+step,5.5,3.8,foot);oval(6,-3-step,5.5,3.8,foot)
+            let arm:CGFloat=(p.drag || p.state==3) ? -6:sin(p.time*6);oval(-12,-16+arm,4.6,6.5,coat);oval(12,-16-arm,4.6,6.5,coat)
+            if p.i==0{oval(-7,-36,3.8,8,coat);oval(7,-36,3.8,8,coat);oval(-7,-36,1.8,5,pink);oval(7,-36,1.8,5,pink)}else{oval(-9,-33,5,7,coat);oval(9,-33,5,7,coat)}
+            let body=NSBezierPath(ovalIn:NSRect(x:-13.7,y:-33,width:27.4,height:32));NSGradient(starting:coat,ending:rgb(180,205,225))?.draw(in:body,angle:90);oval(0,-21,12.4,11.8,coat)
+            scarf.setFill();NSBezierPath(roundedRect:NSRect(x:-12,y:-13,width:24,height:4.5),xRadius:2,yRadius:2).fill();NSBezierPath(roundedRect:NSRect(x:p.dir>0 ? 7:-12,y:-11,width:5,height:9),xRadius:2,yRadius:2).fill()
+            for x in [CGFloat(-6),CGFloat(6)]{if p.happy>0 || p.time.truncatingRemainder(dividingBy:4.6)<0.11{let l=NSBezierPath();l.move(to:NSPoint(x:x-2,y:-24));l.line(to:NSPoint(x:x+2,y:-24));ink.setStroke();l.lineWidth=1.6;l.stroke()}else{oval(x,-24,2.5,3.3,ink);oval(x-0.6,-25,0.8,0.9,.white)}}
+            oval(-9,-19.5,2.5,1.7,pink);oval(9,-19.5,2.5,1.7,pink)
+            if p.drag{oval(0,-18,2,2.8,ink)}else{let path=NSBezierPath();path.move(to:NSPoint(x:-3,y:-19));path.curve(to:NSPoint(x:3,y:-19),controlPoint1:NSPoint(x:-2,y:-15),controlPoint2:NSPoint(x:2,y:-15));ink.setStroke();path.lineWidth=1.2;path.stroke()}
+            if p.carry{oval(9,-7,7,7,foot);oval(8,-8,6,6,.white)}
+            if p.happy>0.6{let path=NSBezierPath();path.move(to:NSPoint(x:0,y:-37));path.curve(to:NSPoint(x:0,y:-43),controlPoint1:NSPoint(x:-10,y:-42),controlPoint2:NSPoint(x:-5,y:-49));path.curve(to:NSPoint(x:0,y:-37),controlPoint1:NSPoint(x:5,y:-49),controlPoint2:NSPoint(x:10,y:-42));path.close();rgb(255,121,144).setFill();path.fill()}
+            context.restoreGState()
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let prefs = Preferences()
     var windows: [NSWindow] = []; var views: [SnowView] = []
@@ -132,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func add(_ name:String,_ action:Selector,_ checked:Bool) { let item=NSMenuItem(title:name,action:action,keyEquivalent:"");item.target=self;item.state=checked ? .on : .off;menu.addItem(item) }
         add("Снег и сугробы",#selector(toggleSnow(_:)),true)
         add("Снег на значках (Finder)",#selector(toggleIcons(_:)),true)
+        add("Милые снежные чудики",#selector(togglePets(_:)),true)
         add("Свечение гирлянды",#selector(toggleGlow(_:)),true)
         add("Показывать гирлянду",#selector(toggleLights(_:)),true)
         add("Поверх других приложений",#selector(toggleAll(_:)),false)
@@ -146,13 +270,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func screenChanged(){ rebuild() }
     func setLevels(){ for w in windows { w.level = prefs.all ? .floating : NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+1); w.orderFrontRegardless() } }
     func rebuild(){
-        windows.forEach{$0.orderOut(nil)};windows=[];views=[]
+        views.forEach{$0.petWorld?.close()};windows.forEach{$0.orderOut(nil)};windows=[];views=[]
         for screen in NSScreen.screens {
             let frame=screen.frame
             let window=NSWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false,screen:screen)
             window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=false;window.ignoresMouseEvents=true;window.isReleasedWhenClosed=false
             window.collectionBehavior=[.canJoinAllSpaces,.stationary,.ignoresCycle,.fullScreenAuxiliary]
             let view=SnowView(frame:NSRect(origin:.zero,size:frame.size),prefs:prefs);window.contentView=view
+            view.petWorld=MacPets(view:view,frame:frame)
             windows.append(window);views.append(view)
         }
         setLevels();assignPositions()
@@ -165,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     var finderDenied=false
     func refreshIcons(){
-        guard prefs.iconSnow && !finderDenied && !busy else{return};busy=true
+        guard (prefs.iconSnow || prefs.pets) && !finderDenied && !busy else{return};busy=true
         DispatchQueue.global(qos:.utility).async { [weak self] in
             var err:NSDictionary?
             let script=NSAppleScript(source:"tell application \"Finder\" to get desktop position of every item of desktop")
@@ -181,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func state(_ item:NSMenuItem,_ on:Bool){item.state=on ? .on : .off}
     @objc func toggleSnow(_ item:NSMenuItem){prefs.snow.toggle();state(item,prefs.snow)}
     @objc func toggleIcons(_ item:NSMenuItem){prefs.iconSnow.toggle();state(item,prefs.iconSnow);if prefs.iconSnow{finderDenied=false;refreshIcons()}}
+    @objc func togglePets(_ item:NSMenuItem){prefs.pets.toggle();state(item,prefs.pets);if prefs.pets{finderDenied=false;refreshIcons()}}
     @objc func toggleLights(_ item:NSMenuItem){prefs.lights.toggle();state(item,prefs.lights)}
     @objc func toggleGlow(_ item:NSMenuItem){prefs.glow.toggle();state(item,prefs.glow)}
     @objc func toggleAll(_ item:NSMenuItem){prefs.all.toggle();state(item,prefs.all);setLevels()}
