@@ -109,6 +109,16 @@ final class MacPets {
         let k=Int(clamp(x/max(1,v.bounds.width)*159,0,159))
         return v.bounds.height-(v.prefs.snow ? v.heightAt(k):0)-2
     }
+    // The small interactive panels follow the snow overlay instead of staying behind apps.
+    var petLevel:NSWindow.Level {
+        if let window=view?.window {return NSWindow.Level(rawValue:window.level.rawValue+1)}
+        return NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+2)
+    }
+    func syncLevels(){
+        guard let v=view,v.prefs.pets else{return}
+        let level=petLevel
+        for p in pets{if let panel=p.panel{panel.level=level;panel.orderFrontRegardless()}}
+    }
     func close(){for p in pets {p.panel?.orderOut(nil);p.panel?.close();p.panel=nil;p.art=nil};pets=[]}
     func tick(){
         guard let v=view else{return}
@@ -121,13 +131,13 @@ final class MacPets {
             let panel=NSPanel(contentRect:NSRect(x:screenFrame.minX+x-24,y:screenFrame.maxY-p.y-4,width:48,height:54),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.isReleasedWhenClosed=false
             panel.hidesOnDeactivate=false;panel.becomesKeyOnlyIfNeeded=true;panel.ignoresMouseEvents=false
-            panel.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+2)
-            panel.collectionBehavior=[.canJoinAllSpaces,.stationary,.ignoresCycle]
+            panel.level=petLevel
+            panel.collectionBehavior=[.canJoinAllSpaces,.stationary,.ignoresCycle,.fullScreenAuxiliary]
             let art=PetArt(frame:NSRect(x:0,y:0,width:48,height:54),pet:p,world:self)
             panel.contentView=art;p.panel=panel;p.art=art;pets.append(p);panel.orderFrontRegardless()
         }
         for p in pets{
-            if p.panel?.isVisible==false{p.panel?.orderFrontRegardless()}
+            if let panel=p.panel{if panel.level.rawValue != petLevel.rawValue{panel.level=petLevel;panel.orderFrontRegardless()}else if !panel.isVisible{panel.orderFrontRegardless()}}
             p.x=clamp(p.x,24,w-24);p.y=clamp(p.y,49,floor(p.x));p.time+=1/30;p.happy=max(0,p.happy-1/30)
             if !p.drag {move(p,w)};fight(p)
             position(p);p.art?.needsDisplay=true
@@ -279,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshIcons()
     }
     @objc func screenChanged(){ rebuild() }
-    func setLevels(){ for w in windows { w.level = prefs.all ? .floating : NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+1); w.orderFrontRegardless() } }
+    func setLevels(){ for w in windows { w.level = prefs.all ? .floating : NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+1); w.orderFrontRegardless() };views.forEach{$0.petWorld?.syncLevels()} }
     func rebuild(){
         views.forEach{$0.petWorld?.close()};windows.forEach{$0.orderOut(nil)};windows=[];views=[]
         for screen in NSScreen.screens {
