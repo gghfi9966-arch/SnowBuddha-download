@@ -96,11 +96,12 @@ final class MacPets {
         init(_ i:Int,_ x:CGFloat,_ y:CGFloat){self.i=i;self.x=x;self.y=y}
     }
     final class House {var x:CGFloat;var blocks=0;init(_ x:CGFloat){self.x=x}}
+    final class Angel {var x:CGFloat;var life:CGFloat=8;init(_ x:CGFloat){self.x=x}}
     final class Ball{var x:CGFloat=0,y:CGFloat=0,sx:CGFloat=0,sy:CGFloat=0,tx:CGFloat=0,ty:CGFloat=0,t:CGFloat=0,d:CGFloat=1;weak var target:Pet?}
     final class Splat{var x:CGFloat=0,y:CGFloat=0,r:CGFloat=0,life:CGFloat=0,maxLife:CGFloat=0;var dots:[(CGFloat,CGFloat,CGFloat)]=[]}
     weak var view:SnowView?
     let screenFrame:NSRect
-    var pets:[Pet]=[];var houses:[House]=[];var balls:[Ball]=[];var splats:[Splat]=[]
+    var pets:[Pet]=[];var houses:[House]=[];var balls:[Ball]=[];var splats:[Splat]=[];var angels:[Angel]=[]
     init(view:SnowView,frame:NSRect){self.view=view;self.screenFrame=frame}
     func clamp(_ x:CGFloat,_ a:CGFloat,_ b:CGFloat)->CGFloat{max(a,min(b,x))}
     func floor(_ x:CGFloat)->CGFloat{
@@ -131,12 +132,12 @@ final class MacPets {
             if !p.drag {move(p,w)};fight(p)
             position(p);p.art?.needsDisplay=true
         }
-        if v.prefs.fight && v.prefs.snow{advanceBalls()}else{balls=[];splats=[]}
+        if v.prefs.fight && v.prefs.snow{advanceBalls()}else{balls=[];splats=[]};for a in angels{a.life-=1/30};angels.removeAll{$0.life<=0 || !v.prefs.snow}
     }
     func fight(_ p:Pet){
         guard let v=view else{return};let dt:CGFloat=1/30
         p.throwPose=max(0,p.throwPose-dt);p.surprise=max(0,p.surprise-dt)
-        if !v.prefs.fight || !v.prefs.snow || p.drag {p.windup=0;return}
+        if !v.prefs.fight || !v.prefs.snow || p.drag || p.state>=8 {p.windup=0;return}
         if p.windup>0{p.windup-=dt;if p.windup<=0{throwBall(p)};return}
         p.cooldown-=dt
         if p.cooldown<=0 && !p.carry && ![3,6,7].contains(p.state){p.windup=0.42;p.cooldown=CGFloat.random(in:3.2...6.6);p.happy=0.55}
@@ -170,7 +171,8 @@ final class MacPets {
     func position(_ p:Pet){p.panel?.setFrameOrigin(NSPoint(x:screenFrame.minX+p.x-24,y:screenFrame.maxY-p.y-4))}
     func supported(_ p:Pet)->Bool{if p.y>=floor(p.x)-5 || p.y<=50{return true};guard let v=view else{return false};return v.icons.contains{abs($0.x-p.x)<23 && abs($0.y-23-p.y)<6}}
     func choose(_ p:Pet,_ w:CGFloat){
-        guard let v=view else{return};let ground=p.y>=floor(p.x)-18,q=Int.random(in:0..<6)
+        guard let v=view else{return};let ground=p.y>=floor(p.x)-18,q=Int.random(in:0..<10)
+        if ground && v.prefs.snow && q>=7{p.carry=false;p.windup=0;p.y=floor(p.x);if q==7{p.state=8;p.tx=clamp(p.x+(p.x<w/2 ? 1:-1)*CGFloat.random(in:85...145),26,w-26);p.wait=1.5}else if q==8{p.state=9;p.wait=1.5;angels.append(Angel(p.x));if angels.count>4{angels.removeFirst()}}else{p.state=10;p.wait=CGFloat.random(in:2...3.8)};return}
         if ground && v.prefs.snow && q<=2{
             if let a=houses.min(by:{abs($0.x-p.x)<abs($1.x-p.x)}){p.house=a;p.tx=clamp(a.x+(p.i%2==0 ? 25:-25),25,w-25);p.carry=true;p.state=4;return}
         }
@@ -185,6 +187,7 @@ final class MacPets {
     }
     func move(_ p:Pet,_ w:CGFloat){
         let dt:CGFloat=1/30
+        if p.state>=8{if view?.prefs.snow != true {p.state=0;p.wait=0.4;return};p.wait-=dt;p.y=floor(p.x);if p.state==8{let dx=p.tx-p.x;p.dir=dx>=0 ? 1:-1;p.x+=p.dir*min(abs(dx),140*dt);if abs(dx)<1{p.wait=0}};if p.wait<=0{p.state=0;p.wait=CGFloat.random(in:0.3...0.8);p.happy=0.8};return}
         if p.state==0{if !supported(p){p.state=7;p.vy=0;return};p.wait-=dt;if p.wait<=0{choose(p,w)};return}
         if p.state==3{p.y=max(49,p.y-55*dt);if p.y<=49{p.state=5;p.tx=p.x<w/2 ? w-25:25;p.happy=1.5};return}
         if p.state==6{p.progress=min(1,p.progress+dt/p.duration);let u=p.progress,v=u*u*(3-2*u);p.x=p.fx+(p.tx-p.fx)*v;p.y=clamp(p.fy+(p.ty-p.fy)*v-sin(u*CGFloat.pi)*18,49,floor(p.x));p.dir=p.tx>=p.fx ? 1:-1;if u>=1{p.state=supported(p) ? 0:7;p.vy=0;p.wait=CGFloat.random(in:0.5...1.3)};return}
@@ -208,7 +211,7 @@ final class MacPets {
             NSColor(red:0.43,green:0.57,blue:0.68,alpha:1).setStroke();lines.lineWidth=1.25;lines.stroke();NSGraphicsContext.restoreGraphicsState()
             if a.blocks>=3 {NSColor(red:0.27,green:0.4,blue:0.52,alpha:1).setFill();NSBezierPath(roundedRect:NSRect(x:x-r*0.31,y:y-ht*0.67,width:r*0.62,height:ht*0.67),xRadius:r*0.3,yRadius:r*0.3).fill()}
             if a.blocks>=8{NSColor(red:1,green:0.82,blue:0.51,alpha:1).setFill();NSBezierPath(ovalIn:NSRect(x:x+r*0.52-2.5,y:y-ht*0.45-2.5,width:5,height:5)).fill()}
-        };drawFight()
+        };for a in angels{let alpha=clamp(a.life/2,0,1)*0.55,y=floor(a.x)-6;NSColor(red:0.61,green:0.73,blue:0.83,alpha:alpha).setFill();NSBezierPath(ovalIn:NSRect(x:a.x-20,y:y-14,width:20,height:20)).fill();NSBezierPath(ovalIn:NSRect(x:a.x,y:y-14,width:20,height:20)).fill();NSColor(red:0.84,green:0.92,blue:0.97,alpha:alpha).setFill();NSBezierPath(ovalIn:NSRect(x:a.x-7,y:y-13,width:14,height:26)).fill();NSBezierPath(ovalIn:NSRect(x:a.x-5,y:y-20,width:10,height:10)).fill()};drawFight()
     }
     final class PetArt:NSView {
         weak var pet:Pet?;weak var world:MacPets?;var start=NSPoint.zero,origin=NSPoint.zero
@@ -227,16 +230,20 @@ final class MacPets {
             context.saveGState();let moving=[2,3,4,5].contains(p.state)
             context.translateBy(x:24,y:50+(moving ? sin(p.time*12)*1.5:0))
             if p.state==3{context.rotate(by:p.x<80 ? -0.23:0.23)}
+            if p.state==8{rgb(173,76,68).setFill();NSBezierPath(roundedRect:NSRect(x:-21,y:-5,width:42,height:5),xRadius:2,yRadius:2).fill();let rail=NSBezierPath();rail.move(to:NSPoint(x:-20,y:1));rail.line(to:NSPoint(x:18,y:1));rgb(117,149,172).setStroke();rail.lineWidth=1.8;rail.stroke();context.translateBy(x:0,y:-5)}
+            if p.state==9{context.translateBy(x:0,y:-13);context.rotate(by:1.43+sin(p.time*9)*0.12);context.scaleBy(x:0.8,y:0.8);context.translateBy(x:0,y:13)}
+            if p.state==10{context.scaleBy(x:1.02,y:0.72+sin(p.time*4)*0.025)}
             let coat=[rgb(248,251,255),rgb(213,239,254),rgb(255,237,221)][p.i],scarf=[rgb(216,87,112),rgb(227,170,66),rgb(80,169,146)][p.i],foot=rgb(188,214,231),ink=rgb(45,60,78),pink=rgb(255,169,181)
             oval(0,1,13,2.5,NSColor.black.withAlphaComponent(0.2));let step:CGFloat=moving ? sin(p.time*13)*2:0
             oval(-6,-3+step,5.5,3.8,foot);oval(6,-3-step,5.5,3.8,foot)
-            let arm:CGFloat=(p.drag || p.state==3 || p.throwPose>0) ? -6:sin(p.time*6);oval(-12,-16+arm,4.6,6.5,coat);oval(12,-16-arm,4.6,6.5,coat)
+            let arm:CGFloat=p.state==9 ? sin(p.time*13)*8:((p.drag || p.state==3 || p.throwPose>0) ? -6:sin(p.time*6));oval(-12,-16+arm,4.6,6.5,coat);oval(12,-16-arm,4.6,6.5,coat)
             if p.i==0{oval(-7,-36,3.8,8,coat);oval(7,-36,3.8,8,coat);oval(-7,-36,1.8,5,pink);oval(7,-36,1.8,5,pink)}else{oval(-9,-33,5,7,coat);oval(9,-33,5,7,coat)}
             let body=NSBezierPath(ovalIn:NSRect(x:-13.7,y:-33,width:27.4,height:32));NSGradient(starting:coat,ending:rgb(180,205,225))?.draw(in:body,angle:90);oval(0,-21,12.4,11.8,coat)
             scarf.setFill();NSBezierPath(roundedRect:NSRect(x:-12,y:-13,width:24,height:4.5),xRadius:2,yRadius:2).fill();NSBezierPath(roundedRect:NSRect(x:p.dir>0 ? 7:-12,y:-11,width:5,height:9),xRadius:2,yRadius:2).fill()
-            for x in [CGFloat(-6),CGFloat(6)]{if p.happy>0 || p.time.truncatingRemainder(dividingBy:4.6)<0.11{let l=NSBezierPath();l.move(to:NSPoint(x:x-2,y:-24));l.line(to:NSPoint(x:x+2,y:-24));ink.setStroke();l.lineWidth=1.6;l.stroke()}else{oval(x,-24,2.5,3.3,ink);oval(x-0.6,-25,0.8,0.9,.white)}}
+            for x in [CGFloat(-6),CGFloat(6)]{if p.happy>0 || p.time.truncatingRemainder(dividingBy:4.6)<0.11 || p.state==10{let l=NSBezierPath();l.move(to:NSPoint(x:x-2,y:-24));l.line(to:NSPoint(x:x+2,y:-24));ink.setStroke();l.lineWidth=1.6;l.stroke()}else{oval(x,-24,2.5,3.3,ink);oval(x-0.6,-25,0.8,0.9,.white)}}
             oval(-9,-19.5,2.5,1.7,pink);oval(9,-19.5,2.5,1.7,pink)
             if p.drag || p.surprise>0{oval(0,-18,2,2.8,ink)}else{let path=NSBezierPath();path.move(to:NSPoint(x:-3,y:-19));path.curve(to:NSPoint(x:3,y:-19),controlPoint1:NSPoint(x:-2,y:-15),controlPoint2:NSPoint(x:2,y:-15));ink.setStroke();path.lineWidth=1.2;path.stroke()}
+            if p.state==10{let z=NSBezierPath();z.move(to:NSPoint(x:8,y:-39));z.line(to:NSPoint(x:13,y:-39));z.line(to:NSPoint(x:8,y:-34));z.line(to:NSPoint(x:13,y:-34));z.move(to:NSPoint(x:14,y:-45));z.line(to:NSPoint(x:20,y:-45));z.line(to:NSPoint(x:14,y:-39));z.line(to:NSPoint(x:20,y:-39));rgb(121,160,193).setStroke();z.lineWidth=1.4;z.stroke()}
             if p.windup>0{oval(p.dir*12,-20,5,5,foot);oval(p.dir*12,-21,4.2,4.2,.white)}
             if p.carry{oval(9,-7,7,7,foot);oval(8,-8,6,6,.white)}
             if p.happy>0.6{let path=NSBezierPath();path.move(to:NSPoint(x:0,y:-37));path.curve(to:NSPoint(x:0,y:-43),controlPoint1:NSPoint(x:-10,y:-42),controlPoint2:NSPoint(x:-5,y:-49));path.curve(to:NSPoint(x:0,y:-37),controlPoint1:NSPoint(x:5,y:-49),controlPoint2:NSPoint(x:10,y:-42));path.close();rgb(255,121,144).setFill();path.fill()}

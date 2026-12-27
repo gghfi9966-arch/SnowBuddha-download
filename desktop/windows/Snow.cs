@@ -113,10 +113,11 @@ namespace Snow {
  class PetWorld {
   class Creature {public int id,state,dir=1;public double x,y,tx,ty,fx,fy,progress,duration,t,wait=.6,happy,vy,cooldown=1.5,windup,throwPose,surprise;public bool drag,carry;public PetWindow window;public House house;}
   class House {public double x;public int blocks;}
+  class Angel {public double x,life=8;}
   class Ball {public double x,y,sx,sy,tx,ty,t,d;public Creature target;}
   class Splat {public double x,y,r,life,max;public double[] dx=new double[8],dy=new double[8],rr=new double[8];}
   readonly Overlay overlay;readonly Window host;readonly Random rng=new Random();readonly List<Creature> pets=new List<Creature>();readonly List<House> houses=new List<House>();
-  readonly List<Ball> balls=new List<Ball>();readonly List<Splat> splats=new List<Splat>();
+  readonly List<Ball> balls=new List<Ball>();readonly List<Splat> splats=new List<Splat>();readonly List<Angel> angels=new List<Angel>();
   public bool Enabled=true,FightOn=true;double w,h;
   public PetWorld(Overlay overlay,Window host){this.overlay=overlay;this.host=host;}
   static double Clamp(double x,double a,double b){return Math.Max(a,Math.Min(b,x));}
@@ -130,10 +131,11 @@ namespace Snow {
    while(pets.Count<3){int i=pets.Count;double x=w*(.16+i*.23);var p=new Creature{id=i,x=x,y=Floor(x),wait=.8+i*.8,cooldown=R(1.2,3.8)};p.window=new PetWindow(p,this);pets.Add(p);}
    foreach(var p in pets){if(!p.window.IsVisible)p.window.Show();p.x=Clamp(p.x,24,w-24);p.y=Clamp(p.y,49,Floor(p.x));p.t+=.033;p.happy=Math.Max(0,p.happy-.033);if(!p.drag)Move(p);Fight(p);Position(p);p.window.art.InvalidateVisual();}
    if(FightOn&&overlay.SnowOn)AdvanceBalls();else{balls.Clear();splats.Clear();}
+   for(int i=angels.Count-1;i>=0;i--){angels[i].life-=.033;if(angels[i].life<=0||!overlay.SnowOn)angels.RemoveAt(i);}
   }
   void Fight(Creature p){
    const double dt=.033;p.throwPose=Math.Max(0,p.throwPose-dt);p.surprise=Math.Max(0,p.surprise-dt);
-   if(!FightOn||!overlay.SnowOn||p.drag){p.windup=0;return;}
+   if(!FightOn||!overlay.SnowOn||p.drag||p.state>=8){p.windup=0;return;}
    if(p.windup>0){p.windup-=dt;if(p.windup<=0)Throw(p);return;}
    p.cooldown-=dt;if(p.cooldown<=0&&!p.carry&&p.state!=3&&p.state!=6&&p.state!=7){p.windup=.42;p.cooldown=R(3.2,6.6);p.happy=.55;}
   }
@@ -160,7 +162,8 @@ namespace Snow {
   void Position(Creature p){p.window.Left=host.Left+p.x-24;p.window.Top=host.Top+p.y-50;}
   bool Supported(Creature p){if(p.y>=Floor(p.x)-5||p.y<=50)return true;foreach(var r in overlay.Icons)if(p.x>=r.Left-3&&p.x<=r.Right+3&&Math.Abs(p.y-(r.Top-2))<6)return true;return false;}
   void Choose(Creature p){
-   bool ground=p.y>=Floor(p.x)-18;int q=rng.Next(6);
+   bool ground=p.y>=Floor(p.x)-18;int q=rng.Next(10);
+   if(ground&&overlay.SnowOn&&q>=7){p.carry=false;p.windup=0;p.y=Floor(p.x);if(q==7){p.state=8;p.tx=Clamp(p.x+(p.x<w/2?1:-1)*R(85,145),26,w-26);p.wait=1.5;}else if(q==8){p.state=9;p.wait=1.5;angels.Add(new Angel{x=p.x});if(angels.Count>4)angels.RemoveAt(0);}else{p.state=10;p.wait=R(2,3.8);}return;}
    if(ground&&overlay.SnowOn&&q<=2){House best=houses[0];foreach(var a in houses)if(Math.Abs(a.x-p.x)<Math.Abs(best.x-p.x))best=a;p.house=best;p.tx=Clamp(best.x+(p.id%2==0?25:-25),25,w-25);p.carry=true;p.state=4;return;}
    if(ground&&q==3){p.tx=p.x<w/2?25:w-25;p.state=2;return;}
    if(p.y<70){p.tx=p.x<w/2?w-25:25;p.state=5;return;}
@@ -171,6 +174,7 @@ namespace Snow {
   }
   void Move(Creature p){
    const double dt=.033;
+   if(p.state>=8){if(!overlay.SnowOn){p.state=0;p.wait=.4;return;}p.wait-=dt;p.y=Floor(p.x);if(p.state==8){double dd=p.tx-p.x;p.dir=dd>=0?1:-1;p.x+=p.dir*Math.Min(Math.Abs(dd),140*dt);if(Math.Abs(dd)<1)p.wait=0;}if(p.wait<=0){p.state=0;p.wait=R(.3,.8);p.happy=.8;}return;}
    if(p.state==0){if(!Supported(p)){p.state=7;p.vy=0;return;}p.wait-=dt;if(p.wait<=0)Choose(p);return;}
    if(p.state==3){p.y=Math.Max(49,p.y-55*dt);if(p.y<=49){p.state=5;p.tx=p.x<w/2?w-25:25;p.happy=1.5;}return;}
    if(p.state==6){p.progress=Math.Min(1,p.progress+dt/p.duration);double u=p.progress,v=u*u*(3-2*u);p.x=p.fx+(p.tx-p.fx)*v;p.y=Clamp(p.fy+(p.ty-p.fy)*v-Math.Sin(u*Math.PI)*18,49,Floor(p.x));p.dir=p.tx>=p.fx?1:-1;if(u>=1){p.state=Supported(p)?0:7;p.vy=0;p.wait=R(.5,1.3);}return;}
@@ -183,7 +187,7 @@ namespace Snow {
    dc.PushClip(geo);var pen=new Pen(new SolidColorBrush(Color.FromRgb(109,145,173)),1.25);int n=a.blocks/2+1;for(int i=1;i<n;i++){double yy=y-ht*i/n;dc.DrawLine(pen,new Point(x-r,yy),new Point(x+r,yy));for(int j=-3;j<=3;j++){double xx=x+(j+(i%2)*.5)*r*.37;dc.DrawLine(pen,new Point(xx,yy),new Point(xx,yy+ht/n));}}dc.Pop();
    if(a.blocks>=3)dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(68,103,130)),null,new Rect(x-r*.31,y-ht*.67,r*.62,ht*.67),r*.3,r*.3);
    if(a.blocks>=8)dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(255,209,129)),null,new Point(x+r*.52,y-ht*.45),2.5,2.5);
-  }DrawFight(dc);}
+  }foreach(var a in angels){byte alpha=(byte)(140*Clamp(a.life/2,0,1));var b=new SolidColorBrush(Color.FromArgb(alpha,155,187,213));var light=new SolidColorBrush(Color.FromArgb(alpha,213,233,247));double y=Floor(a.x)-6;dc.DrawEllipse(b,null,new Point(a.x-10,y-4),10,10);dc.DrawEllipse(b,null,new Point(a.x+10,y-4),10,10);dc.DrawEllipse(light,null,new Point(a.x,y),7,13);dc.DrawEllipse(light,null,new Point(a.x,y-15),5,5);}DrawFight(dc);}
   class PetWindow:Window {
    public PetArt art;Point offset;double startX,startY;
    public PetWindow(Creature p,PetWorld m){
@@ -203,18 +207,19 @@ namespace Snow {
    void Oval(DrawingContext dc,Brush b,double x,double y,double rx,double ry){dc.DrawEllipse(b,null,new Point(x,y),rx,ry);}
    protected override void OnRender(DrawingContext dc){
     dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,ActualWidth,ActualHeight));double wiggle=(p.state==2||p.state==3||p.state==4||p.state==5)?Math.Sin(p.t*12)*1.5:0;
-    dc.PushTransform(new TranslateTransform(24,50+wiggle));if(p.state==3)dc.PushTransform(new RotateTransform(p.x<80?-14:14));var coat=new SolidColorBrush(coats[p.id]);var scarf=new SolidColorBrush(scarves[p.id]);double step=(p.state==2||p.state==4||p.state==5)?Math.Sin(p.t*13)*2:0;
+    dc.PushTransform(new TranslateTransform(24,50+wiggle));int extra=0;if(p.state==3){dc.PushTransform(new RotateTransform(p.x<80?-14:14));extra++;}if(p.state==8){dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(173,76,68)),null,new Rect(-21,-5,42,5),2,2);dc.DrawLine(new Pen(foot,1.8),new Point(-20,1),new Point(18,1));dc.PushTransform(new TranslateTransform(0,-5));extra++;}if(p.state==9){dc.PushTransform(new RotateTransform(82+Math.Sin(p.t*9)*7,0,-13));dc.PushTransform(new ScaleTransform(.8,.8,0,-13));extra+=2;}if(p.state==10){dc.PushTransform(new ScaleTransform(1.02,.72+Math.Sin(p.t*4)*.025,0,0));extra++;}var coat=new SolidColorBrush(coats[p.id]);var scarf=new SolidColorBrush(scarves[p.id]);double step=(p.state==2||p.state==4||p.state==5)?Math.Sin(p.t*13)*2:0;
     Oval(dc,new SolidColorBrush(Color.FromArgb(60,40,65,84)),0,1,13,2.5);Oval(dc,foot,-6,-3+step,5.5,3.8);Oval(dc,foot,6,-3-step,5.5,3.8);
-    double arm=p.drag||p.state==3||p.throwPose>0?-6:Math.Sin(p.t*6);Oval(dc,coat,-12,-16+arm,4.6,6.5);Oval(dc,coat,12,-16-arm,4.6,6.5);
+    double arm=p.state==9?Math.Sin(p.t*13)*8:p.drag||p.state==3||p.throwPose>0?-6:Math.Sin(p.t*6);Oval(dc,coat,-12,-16+arm,4.6,6.5);Oval(dc,coat,12,-16-arm,4.6,6.5);
     if(p.id==0){Oval(dc,coat,-7,-36,3.8,8);Oval(dc,coat,7,-36,3.8,8);Oval(dc,pink,-7,-36,1.8,5);Oval(dc,pink,7,-36,1.8,5);}else{Oval(dc,coat,-9,-33,5,7);Oval(dc,coat,9,-33,5,7);}
     Oval(dc,new LinearGradientBrush(coats[p.id],Color.FromRgb(180,205,225),90),0,-17,13.7,16);Oval(dc,coat,0,-21,12.4,11.8);
     dc.DrawRoundedRectangle(scarf,null,new Rect(-12,-13,24,4.5),2,2);dc.DrawRoundedRectangle(scarf,null,new Rect(p.dir>0?7:-12,-11,5,9),2,2);
-    foreach(double x in new[]{-6.0,6.0}){if(p.happy>0||p.t%4.6<.11)dc.DrawLine(new Pen(ink,1.6),new Point(x-2,-24),new Point(x+2,-24));else{Oval(dc,ink,x,-24,2.5,3.3);Oval(dc,Brushes.White,x-.6,-25,.8,.9);}}
+    foreach(double x in new[]{-6.0,6.0}){if(p.happy>0||p.t%4.6<.11||p.state==10)dc.DrawLine(new Pen(ink,1.6),new Point(x-2,-24),new Point(x+2,-24));else{Oval(dc,ink,x,-24,2.5,3.3);Oval(dc,Brushes.White,x-.6,-25,.8,.9);}}
     Oval(dc,pink,-9,-19.5,2.5,1.7);Oval(dc,pink,9,-19.5,2.5,1.7);if(p.drag||p.surprise>0)Oval(dc,ink,0,-18,2,2.8);else{var g=new StreamGeometry();using(var c=g.Open()){c.BeginFigure(new Point(-3,-19),false,false);c.QuadraticBezierTo(new Point(0,-15),new Point(3,-19),true,false);}dc.DrawGeometry(null,new Pen(ink,1.2),g);}
+    if(p.state==10){var z=new Pen(new SolidColorBrush(Color.FromRgb(121,160,193)),1.4);dc.DrawLine(z,new Point(8,-38),new Point(13,-38));dc.DrawLine(z,new Point(13,-38),new Point(8,-33));dc.DrawLine(z,new Point(8,-33),new Point(13,-33));dc.DrawLine(z,new Point(14,-45),new Point(20,-45));dc.DrawLine(z,new Point(20,-45),new Point(14,-39));dc.DrawLine(z,new Point(14,-39),new Point(20,-39));}
     if(p.windup>0){Oval(dc,foot,p.dir*12,-20,5,5);Oval(dc,Brushes.White,p.dir*12,-21,4.2,4.2);}
     if(p.carry){Oval(dc,foot,9,-7,7,7);Oval(dc,Brushes.White,8,-8,6,6);}
     if(p.happy>.6){var g=new StreamGeometry();using(var c=g.Open()){c.BeginFigure(new Point(0,-37),true,true);c.BezierTo(new Point(-10,-42),new Point(-5,-49),new Point(0,-43),true,false);c.BezierTo(new Point(5,-49),new Point(10,-42),new Point(0,-37),true,false);}dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(255,121,144)),null,g);}
-    if(p.state==3)dc.Pop();dc.Pop();
+    for(int i=0;i<extra;i++)dc.Pop();dc.Pop();
    }
   }
  }
