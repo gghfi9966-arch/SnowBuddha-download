@@ -1,25 +1,40 @@
-name: Publish first Windows build
+name: Publish Windows independently
 on:
   push:
     branches: [main]
     paths:
+      - 'desktop/windows/**'
       - '.github/workflows/publish-windows.yml'
   workflow_dispatch:
 permissions:
   contents: write
-  actions: read
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Publish completed Windows build
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Compile
+        shell: pwsh
         run: |
-          gh run download 51911108753 --name snow-windows --dir release
-          if gh release view desktop-v1 >/dev/null 2>&1; then
-            gh release upload desktop-v1 release/Snow-Windows.exe --clobber
-          else
-            gh release create desktop-v1 release/Snow-Windows.exe --title "Снег — Windows и macOS" --notes "Windows x64. Версия macOS будет добавлена после сборки."
-          fi
+          $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          New-Item -ItemType Directory -Force out | Out-Null
+          & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:out\Snow-Windows.exe "/reference:$fx\WPF\PresentationFramework.dll" "/reference:$fx\WPF\PresentationCore.dll" "/reference:$fx\WPF\WindowsBase.dll" "/reference:$fx\System.Xaml.dll" "/reference:$fx\System.Windows.Forms.dll" "/reference:$fx\System.Drawing.dll" desktop\windows\Snow.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish site binary
+        shell: pwsh
+        run: |
+          Copy-Item out/Snow-Windows.exe Snow-Windows.exe -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Snow-Windows.exe
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Publish updated Windows Snow"
+            git pull --rebase origin main
+            git push origin main
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snow-windows
+          path: out/Snow-Windows.exe
