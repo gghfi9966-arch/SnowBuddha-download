@@ -30,6 +30,24 @@ namespace Snow {
   [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p,IntPtr a,byte[] b,int n,out UIntPtr read);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr p);
   [StructLayout(LayoutKind.Sequential)] struct POINT {public int X,Y;}
+  [StructLayout(LayoutKind.Sequential)] struct RECT {public int L,T,R,B;}
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w,out RECT r);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w,int a,out int v,int n);
+  public static List<Rect> Covers(Matrix m,double left,double top){
+   var result=new List<Rect>();uint own=(uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+   EnumWindows(delegate(IntPtr w,IntPtr l){
+    if(!IsWindowVisible(w)||IsIconic(w))return true;
+    uint pid;GetWindowThreadProcessId(w,out pid);if(pid==own)return true;
+    var name=new StringBuilder(160);GetClassName(w,name,name.Capacity);
+    string c=name.ToString();if(c=="Progman"||c=="WorkerW"||c=="Shell_TrayWnd"||c=="Shell_SecondaryTrayWnd")return true;
+    int cloak;if(DwmGetWindowAttribute(w,14,out cloak,4)==0&&cloak!=0)return true;
+    RECT r;if(!GetWindowRect(w,out r)||r.R-r.L<10||r.B-r.T<10)return true;
+    Point a=m.Transform(new Point(r.L,r.T)),b=m.Transform(new Point(r.R,r.B));
+    result.Add(new Rect(a.X-left,a.Y-top,b.X-a.X,b.Y-a.Y));return true;
+   },IntPtr.Zero);return result;
+  }
   public static bool DesktopActive() {
    var w=GetForegroundWindow(); if(w==IntPtr.Zero)return true;
    var s=new StringBuilder(160);GetClassName(w,s,s.Capacity);
@@ -64,7 +82,7 @@ namespace Snow {
  class Flake { public double x,y,r,v,phase; }
  class Overlay:FrameworkElement {
   public bool SnowOn=true,LightsOn=true,IconSnow=true,AllWindows=false;public double Brightness=.85;
-  public PetWorld Pets; public bool desktop=true;public List<Rect> Icons=new List<Rect>(); Random rng=new Random();List<Flake> flakes=new List<Flake>();
+  public PetWorld Pets; public bool desktop=true;public List<Rect> Covers=new List<Rect>();public List<Rect> Icons=new List<Rect>(); Random rng=new Random();List<Flake> flakes=new List<Flake>();
   double[] bank=new double[160];double age=0,t=0;bool initialized;
   static readonly Color[] Colorset={Color.FromRgb(255,87,104),Color.FromRgb(255,218,124),Color.FromRgb(87,231,173),Color.FromRgb(116,180,255)};
   double Rand(){return rng.NextDouble();}
@@ -97,7 +115,7 @@ namespace Snow {
     foreach(var f in flakes){dc.DrawEllipse(Brush(Color.FromArgb((byte)(110+f.r*40),255,255,255)),null,new Point(f.x,f.y),f.r,f.r);}
     var g=new StreamGeometry();using(var p=g.Open()){p.BeginFigure(new Point(0,h),true,true);for(int i=0;i<160;i++)p.LineTo(new Point(i*w/159,h-HeightAt(i)),true,false);p.LineTo(new Point(w,h),true,false);}
     dc.DrawGeometry(new LinearGradientBrush(Color.FromArgb(228,248,252,255),Color.FromArgb(207,163,195,220),90),null,g);
-    if(IconSnow&&desktop)foreach(var r in Icons)if(r.Right>0&&r.Left<w&&r.Top>0&&r.Top<h)Cap(dc,r.X+r.Width*.11,r.Y+1,r.Width*.78,Math.Min(7,r.Width*.15)*age);
+    if(IconSnow&&desktop)foreach(var r in Icons)if(r.Right>0&&r.Left<w&&r.Top>0&&r.Top<h)Cap(dc,r.X+r.Width*.11,r.Y+5,r.Width*.78,Math.Min(12,r.Width*.23)*age);
    }
    if(Pets!=null)Pets.Draw(dc);
    if(LightsOn){var wire=new StreamGeometry();using(var p=wire.Open()){p.BeginFigure(new Point(0,10),false,false);for(int i=1;i<=Math.Ceiling(w/130);i++)p.QuadraticBezierTo(new Point(i*130-65,34),new Point(i*130,10),true,false);}dc.DrawGeometry(null,new Pen(Brush(Color.FromArgb(150,45,75,60)),1),wire);
@@ -125,11 +143,11 @@ namespace Snow {
   double Floor(double x){return h-(overlay.SnowOn?overlay.BankHeight(x):0)-2;}
   public void Close(){foreach(var p in pets)p.window.Close();}
   public void Tick(){
-   bool show=Enabled&&overlay.desktop;w=overlay.ActualWidth;h=overlay.ActualHeight;
+   bool show=Enabled;w=overlay.ActualWidth;h=overlay.ActualHeight;
    if(!show||w<100||h<100){foreach(var p in pets)if(p.window.IsVisible)p.window.Hide();balls.Clear();splats.Clear();return;}
    if(houses.Count==0){houses.Add(new House{x=w*.15});houses.Add(new House{x=w*.84});}
    while(pets.Count<3){int i=pets.Count;double x=w*(.16+i*.23);var p=new Creature{id=i,x=x,y=Floor(x),wait=.8+i*.8,cooldown=R(1.2,3.8)};p.window=new PetWindow(p,this);pets.Add(p);}
-   foreach(var p in pets){if(!p.window.IsVisible)p.window.Show();p.x=Clamp(p.x,24,w-24);p.y=Clamp(p.y,49,Floor(p.x));p.t+=.033;p.happy=Math.Max(0,p.happy-.033);if(!p.drag)Move(p);Fight(p);Position(p);p.window.art.InvalidateVisual();}
+   foreach(var p in pets){p.x=Clamp(p.x,24,w-24);p.y=Clamp(p.y,49,Floor(p.x));p.t+=.033;p.happy=Math.Max(0,p.happy-.033);if(!p.drag)Move(p);Fight(p);Position(p);bool visible=overlay.AllWindows; if(!visible){visible=true;var bounds=new Rect(p.x-24,p.y-50,48,54);foreach(var r in overlay.Covers)if(r.IntersectsWith(bounds)){visible=false;break;}} if(visible&&!p.window.IsVisible)p.window.Show();else if(!visible&&p.window.IsVisible&&!p.drag)p.window.Hide();p.window.art.InvalidateVisual();}
    if(FightOn&&overlay.SnowOn)AdvanceBalls();else{balls.Clear();splats.Clear();}
    for(int i=angels.Count-1;i>=0;i--){angels[i].life-=.033;if(angels[i].life<=0||!overlay.SnowOn)angels.RemoveAt(i);}
   }
@@ -182,7 +200,7 @@ namespace Snow {
    double dx=p.tx-p.x;p.dir=dx>=0?1:-1;p.x+=Math.Sign(dx)*Math.Min(Math.Abs(dx),48*dt);p.y=p.state==5?49:Floor(p.x);
    if(Math.Abs(p.tx-p.x)<1){if(p.state==2){p.state=3;return;}if(p.state==4&&p.house!=null){if(p.house.blocks<8){p.house.blocks++;overlay.PetDeposit(p.x);}p.carry=false;p.happy=1.7;}p.state=0;p.wait=R(.5,1.3);}
   }
-  public void Draw(DrawingContext dc){if(!Enabled||!overlay.desktop||!overlay.SnowOn)return;foreach(var a in houses){if(a.blocks<1)continue;double r=15+a.blocks*3.5,ht=r*(.66+a.blocks*.035),y=Floor(a.x)+3,x=a.x;var geo=new StreamGeometry();using(var c=geo.Open()){c.BeginFigure(new Point(x-r,y),true,true);c.BezierTo(new Point(x-r,y-ht*.65),new Point(x-r*.55,y-ht),new Point(x,y-ht),true,false);c.BezierTo(new Point(x+r*.62,y-ht),new Point(x+r,y-ht*.53),new Point(x+r,y),true,false);}
+  public void Draw(DrawingContext dc){if(!Enabled||!overlay.SnowOn)return;foreach(var a in houses){if(a.blocks<1)continue;double r=20+a.blocks*4.5,ht=r*(.66+a.blocks*.035),y=Floor(a.x)+3,x=a.x;var geo=new StreamGeometry();using(var c=geo.Open()){c.BeginFigure(new Point(x-r,y),true,true);c.BezierTo(new Point(x-r,y-ht*.65),new Point(x-r*.55,y-ht),new Point(x,y-ht),true,false);c.BezierTo(new Point(x+r*.62,y-ht),new Point(x+r,y-ht*.53),new Point(x+r,y),true,false);}
    dc.DrawGeometry(new LinearGradientBrush(Color.FromRgb(251,253,255),Color.FromRgb(153,187,214),90),new Pen(new SolidColorBrush(Color.FromRgb(66,101,128)),1.6),geo);
    dc.PushClip(geo);var pen=new Pen(new SolidColorBrush(Color.FromRgb(109,145,173)),1.25);int n=a.blocks/2+1;for(int i=1;i<n;i++){double yy=y-ht*i/n;dc.DrawLine(pen,new Point(x-r,yy),new Point(x+r,yy));for(int j=-3;j<=3;j++){double xx=x+(j+(i%2)*.5)*r*.37;dc.DrawLine(pen,new Point(xx,yy),new Point(xx,yy+ht/n));}}dc.Pop();
    if(a.blocks>=3)dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(68,103,130)),null,new Rect(x-r*.31,y-ht*.67,r*.62,ht*.67),r*.3,r*.3);
@@ -226,8 +244,8 @@ namespace Snow {
 
  class Program {
   [STAThread] static void Main(){
-   var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-   var view=new Overlay();var win=new Window{WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,ShowInTaskbar=false,ShowActivated=false,Topmost=true,ResizeMode=ResizeMode.NoResize,Left=SystemParameters.VirtualScreenLeft,Top=SystemParameters.VirtualScreenTop,Width=SystemParameters.VirtualScreenWidth,Height=SystemParameters.VirtualScreenHeight,Content=view};
+   bool first;var mutex=new System.Threading.Mutex(true,@"Local\SnowBuddha.Windows.Singleton",out first);if(!first){mutex.Dispose();return;} var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+   var view=new Overlay();var win=new Window{WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,ShowInTaskbar=false,ShowActivated=false,Topmost=true,ResizeMode=ResizeMode.NoResize,Left=SystemParameters.WorkArea.Left,Top=SystemParameters.WorkArea.Top,Width=SystemParameters.WorkArea.Width,Height=SystemParameters.WorkArea.Height,Content=view};
    win.SourceInitialized+=(s,e)=>{var handle=new WindowInteropHelper(win).Handle;Native.SetWindowLong(handle,-20,Native.GetWindowLong(handle,-20)|0x20|0x08000000|0x80);};win.Show();view.Pets=new PetWorld(view,win);
    var tray=new Forms.NotifyIcon{Icon=Drawing.SystemIcons.Information,Text="Снег",Visible=true};
    var menu=new Forms.ContextMenuStrip();
@@ -239,7 +257,16 @@ namespace Snow {
     var slider=new Slider{Minimum=0,Maximum=100,Value=view.Brightness*100,TickFrequency=1};slider.ValueChanged+=(a,b)=>view.Brightness=slider.Value/100;panel.Children.Add(slider);
     var w=new Window{Title="Снег — настройки",Width=330,Height=145,Content=panel,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen};w.Show();
    };menu.Items.Add(settings);menu.Items.Add("Выход",null,(s,e)=>{view.Pets.Close();tray.Visible=false;tray.Dispose();app.Shutdown();});tray.ContextMenuStrip=menu;
-   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(33)};int frame=0;timer.Tick+=(s,e)=>{view.desktop=Native.DesktopActive();if(frame++%30==0&&view.desktop&&(view.IconSnow||view.Pets.Enabled)){var source=PresentationSource.FromVisual(win);if(source!=null)view.Icons=Native.Icons(source.CompositionTarget.TransformFromDevice,win.Left,win.Top);}view.Tick();view.Pets.Tick();};timer.Start();app.Run();
+   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(33)};int frame=0;bool reading=false;
+   timer.Tick+=(s,e)=>{
+    view.desktop=true;var source=PresentationSource.FromVisual(win);
+    if(source!=null){
+     var matrix=source.CompositionTarget.TransformFromDevice;
+     if(frame%3==0){view.Covers=Native.Covers(matrix,win.Left,win.Top);if(view.AllWindows)view.Clip=null;else{Geometry clip=new RectangleGeometry(new Rect(0,0,view.ActualWidth,view.ActualHeight));foreach(var r in view.Covers)clip=new CombinedGeometry(GeometryCombineMode.Exclude,clip,new RectangleGeometry(r));view.Clip=clip;}}
+     if(frame%30==0&&!reading&&(view.IconSnow||view.Pets.Enabled)){reading=true;double left=win.Left,top=win.Top;System.Threading.ThreadPool.QueueUserWorkItem(delegate{List<Rect> icons=null;try{icons=Native.Icons(matrix,left,top);}catch{}win.Dispatcher.BeginInvoke(new Action(delegate{if(icons!=null)view.Icons=icons;reading=false;}));});}
+    }
+    frame++;view.Tick();view.Pets.Tick();
+   };timer.Start();app.Run();GC.KeepAlive(mutex);
   }
  }
 }
